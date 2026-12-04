@@ -42,6 +42,19 @@ proc_mapstacks(pagetable_t kpgtbl) {
   }
 }
 
+uint64 proc_count()
+{
+  uint64 count = 0;
+  struct proc *p;
+  for(p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);  //进程所有的锁，防止在统计过程中进程状态被修改
+    if(p->state != UNUSED) {
+      count++;
+    }
+    release(&p->lock);
+  }
+  return count;
+}
 // initialize the proc table at boot time.
 void
 procinit(void)
@@ -273,8 +286,8 @@ int
 fork(void)
 {
   int i, pid;
-  struct proc *np;
-  struct proc *p = myproc();
+  struct proc *np;   //子进程
+  struct proc *p = myproc();  //当前进程
 
   // Allocate process.
   if((np = allocproc()) == 0){
@@ -291,6 +304,7 @@ fork(void)
 
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
+  np->tracemask = p->tracemask;  //子进程继承父进程的tracemask
 
   // Cause fork to return 0 in the child.
   np->trapframe->a0 = 0;
@@ -571,6 +585,7 @@ wakeup(void *chan)
     }
   }
 }
+
 
 // Kill the process with the given pid.
 // The victim won't exit until it tries to return

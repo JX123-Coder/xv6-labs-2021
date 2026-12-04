@@ -6,7 +6,8 @@
 #include "memlayout.h"
 #include "spinlock.h"
 #include "proc.h"
-
+#include "defs.h"
+#include "sysinfo.h"
 uint64
 sys_exit(void)
 {
@@ -71,6 +72,26 @@ sys_sleep(void)
   }
   release(&tickslock);
   return 0;
+}
+
+uint64 sys_trace(void)   
+{
+  struct proc *p= myproc();   //p 指向当前进程的结构体
+  int mask;
+   if(argint(0, &mask) < 0) return -1;
+    p->tracemask = mask;   //设置当前进程的tracemask
+    return 0;
+}
+
+uint64 sys_sysinfo(void)
+{
+  uint64 addr;
+ if(argaddr(0, (uint64*)&addr) < 0) return -1;
+  struct sysinfo info;  //指针会导致没有分配空间？
+   info.freemem = freemem_count();
+   info.nproc = proc_count();
+  if(copyout(myproc()->pagetable, addr, (char*)&info, sizeof(struct sysinfo)) < 0) return -1;
+    return 0;
 }
 
 uint64
