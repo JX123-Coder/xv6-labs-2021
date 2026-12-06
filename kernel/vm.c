@@ -1,3 +1,4 @@
+
 #include "param.h"
 #include "types.h"
 #include "memlayout.h"
@@ -5,6 +6,7 @@
 #include "riscv.h"
 #include "defs.h"
 #include "fs.h"
+#include "proc.h"
 
 /*
  * the kernel's page table.
@@ -19,10 +21,24 @@ extern char trampoline[]; // trampoline.S
 pagetable_t
 kvmmake(void)
 {
-  pagetable_t kpgtbl;
+  pagetable_t kpgtbl;//内核页表
+
+  // map kernel stacks
+ // proc_mapstacks(kpgtbl);
 
   kpgtbl = (pagetable_t) kalloc(); //分配物理页
   memset(kpgtbl, 0, PGSIZE);
+  kv_map_pagetable(kpgtbl);
+  proc_mapstacks(kpgtbl);  //所有进程分配过内核栈
+  return kpgtbl;
+}
+
+
+
+void kv_map_pagetable(pagetable_t kpgtbl)
+{
+   //kpgtbl = (pagetable_t) kalloc(); //分配物理页
+  //memset(kpgtbl, 0, PGSIZE);
 
   // uart registers
   kvmmap(kpgtbl, UART0, UART0, PGSIZE, PTE_R | PTE_W);//映射
@@ -42,11 +58,6 @@ kvmmake(void)
   // map the trampoline for trap entry/exit to
   // the highest virtual address in the kernel.
   kvmmap(kpgtbl, TRAMPOLINE, (uint64)trampoline, PGSIZE, PTE_R | PTE_X);
-
-  // map kernel stacks
-  proc_mapstacks(kpgtbl);
-  
-  return kpgtbl;
 }
 
 // Initialize the one kernel_pagetable
@@ -95,6 +106,15 @@ walk(pagetable_t pagetable, uint64 va, int alloc)  //pagetable指向页表的起
     }
   }
   return &pagetable[PX(0, va)];   //返回最终的pte地址
+}
+
+void proc_mapstack(pagetable_t kpgtbl, struct proc *p) {
+  
+   uint64 va=p->kstack;
+     pte_t *pte=walk(kernel_pagetable, va, 0);  
+     uint64 pa=(uint64)PTE2PA(*pte);
+    kvmmap(kpgtbl, va, pa, PGSIZE, PTE_R | PTE_W); //把当前进程的内核栈物理地址 pa 映射到虚拟地址 va。
+   // uint64 va = KSTACK((int) (p - proc));  //根据这个索引计算对应的内核栈虚拟地址。
 }
 
 // Look up a virtual address, return the physical address,
@@ -285,6 +305,36 @@ void vmprint(pagetable_t pagetable)
     printf("page table %p\n", pagetable);
     vmprint_recursive(pagetable, 2);
 }
+void freewalk_kpt(pagetable_t pagetable)
+{
+    // 遍历当前页表的 512 个 PTE
+    
+    // 如果 PTE 有效：
+        // 如果它不是叶子 PTE：
+            // 说明它指向下一级页表
+            // 递归释放下一级页表
+
+        // 如果它是叶子 PTE：
+            // 不释放它指向的物理地址
+
+    // 当前页表遍历完成后：
+    // 释放当前页表本身
+    // there are 2^9 = 512 PTEs in a page table 
+  for(int i = 0; i < 512; i++){
+    pte_t pte = pagetable[i];
+
+    if((pte & PTE_V) &&
+       (pte & (PTE_R|PTE_W|PTE_X)) == 0){
+      uint64 child = PTE2PA(pte);
+      freewalk_kpt((pagetable_t)child);
+      pagetable[i] = 0;
+    }
+    // 叶子 PTE 不释放物理页，也不 panic
+  }
+
+  kfree((void*)pagetable);
+}
+
 void vmprint_recursive(pagetable_t pagetable, int level)
 {
   // there are 2^9 = 512 PTEs in a page table.

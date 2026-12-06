@@ -52,7 +52,7 @@ procinit(void)
   initlock(&wait_lock, "wait_lock");
   for(p = proc; p < &proc[NPROC]; p++) {
       initlock(&p->lock, "proc");
-      p->kstack = KSTACK((int) (p - proc));
+      p->kstack = KSTACK((int) (p - proc));  //创建内核栈
   }
 }
 
@@ -127,13 +127,24 @@ found:
     return 0;
   }
 
-  // An empty user page table.
-  p->pagetable = proc_pagetable(p);
-  if(p->pagetable == 0){
+  // 创建当前进程独立内核页表
+if((p->kpagetable = (pagetable_t)kalloc()) == 0){
     freeproc(p);
     release(&p->lock);
     return 0;
-  }
+}
+memset(p->kpagetable, 0, PGSIZE);
+
+kv_map_pagetable(p->kpagetable);
+proc_mapstack(p->kpagetable, p);
+
+// 创建用户页表
+p->pagetable = proc_pagetable(p);
+if(p->pagetable == 0){
+    freeproc(p);
+    release(&p->lock);
+    return 0;
+}
 
   // Set up new context to start executing at forkret,
   // which returns to user space.
@@ -156,6 +167,9 @@ freeproc(struct proc *p)
   if(p->pagetable)
     proc_freepagetable(p->pagetable, p->sz);
   p->pagetable = 0;
+  if(p->kpagetable)
+    freewalk_kpt(p->kpagetable);
+  p->kpagetable = 0;
   p->sz = 0;
   p->pid = 0;
   p->parent = 0;
@@ -164,6 +178,7 @@ freeproc(struct proc *p)
   p->killed = 0;
   p->xstate = 0;
   p->state = UNUSED;
+  
 }
 
 // Create a user page table for a given process,
@@ -453,7 +468,14 @@ scheduler(void)
         // before jumping back to us.
         p->state = RUNNING;
         c->proc = p;
-        swtch(&c->context, &p->context);
+    // 进入进程前：切换到进程自己的内核页表
+    w_satp(MAKE_SATP(p->kpagetable));
+    sfence_vma();
+
+    swtch(&c->context, &p->context);
+
+    // 进程让出 CPU 后：切回全局内核页表
+    kvminithart();
 
         // Process is done running for now.
         // It should have changed its p->state before coming back.
