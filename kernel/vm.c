@@ -21,11 +21,11 @@ kvmmake(void)
 {
   pagetable_t kpgtbl;
 
-  kpgtbl = (pagetable_t) kalloc();
+  kpgtbl = (pagetable_t) kalloc(); //分配物理页
   memset(kpgtbl, 0, PGSIZE);
 
   // uart registers
-  kvmmap(kpgtbl, UART0, UART0, PGSIZE, PTE_R | PTE_W);
+  kvmmap(kpgtbl, UART0, UART0, PGSIZE, PTE_R | PTE_W);//映射
 
   // virtio mmio disk interface
   kvmmap(kpgtbl, VIRTIO0, VIRTIO0, PGSIZE, PTE_R | PTE_W);
@@ -78,23 +78,23 @@ kvminithart()
 //   12..20 -- 9 bits of level-0 index.
 //    0..11 -- 12 bits of byte offset within the page.
 pte_t *
-walk(pagetable_t pagetable, uint64 va, int alloc)
+walk(pagetable_t pagetable, uint64 va, int alloc)  //pagetable指向页表的起始地址，
 {
   if(va >= MAXVA)
     panic("walk");
 
   for(int level = 2; level > 0; level--) {
-    pte_t *pte = &pagetable[PX(level, va)];
+    pte_t *pte = &pagetable[PX(level, va)];    //获得三层的PTE值 把第几个PTE的地址交给pte
     if(*pte & PTE_V) {
-      pagetable = (pagetable_t)PTE2PA(*pte);
+      pagetable = (pagetable_t)PTE2PA(*pte);  //跳转下一个PTE的起始地址
     } else {
-      if(!alloc || (pagetable = (pde_t*)kalloc()) == 0)
+      if(!alloc || (pagetable = (pde_t*)kalloc()) == 0)  //增加页表
         return 0;
-      memset(pagetable, 0, PGSIZE);
-      *pte = PA2PTE(pagetable) | PTE_V;
+      memset(pagetable, 0, PGSIZE);  //清空页表值
+      *pte = PA2PTE(pagetable) | PTE_V;  //新页的跳转开始地址转成PTE 给当前页表
     }
   }
-  return &pagetable[PX(0, va)];
+  return &pagetable[PX(0, va)];   //返回最终的pte地址
 }
 
 // Look up a virtual address, return the physical address,
@@ -268,19 +268,42 @@ freewalk(pagetable_t pagetable)
 {
   // there are 2^9 = 512 PTEs in a page table.
   for(int i = 0; i < 512; i++){
-    pte_t pte = pagetable[i];
-    if((pte & PTE_V) && (pte & (PTE_R|PTE_W|PTE_X)) == 0){
+    pte_t pte = pagetable[i];  
+    if((pte & PTE_V) && (pte & (PTE_R|PTE_W|PTE_X)) == 0){   //全部是0指向下一页表
       // this PTE points to a lower-level page table.
-      uint64 child = PTE2PA(pte);
+      uint64 child = PTE2PA(pte);   //获得下一级页表的起始地址
       freewalk((pagetable_t)child);
-      pagetable[i] = 0;
+      pagetable[i] = 0;  //递归清零
     } else if(pte & PTE_V){
       panic("freewalk: leaf");
     }
   }
   kfree((void*)pagetable);
 }
-
+void vmprint(pagetable_t pagetable)
+{
+    printf("page table %p\n", pagetable);
+    vmprint_recursive(pagetable, 2);
+}
+void vmprint_recursive(pagetable_t pagetable, int level)
+{
+  // there are 2^9 = 512 PTEs in a page table.
+  for(int i = 0; i < 512; i++){
+    pte_t pte = pagetable[i];  
+    if((pte & PTE_V)){   
+      // this PTE points to a lower-level page table.
+      
+      if(level == 2) printf("..%d: pte %p pa %p\n", i, pte, PTE2PA(pte));
+      if(level == 1) printf(".. ..%d: pte %p pa %p\n", i, pte, PTE2PA(pte));
+      if(level == 0) printf(".. .. ..%d: pte %p pa %p\n", i, pte, PTE2PA(pte));
+        if(level > 0 && (pte & (PTE_R|PTE_W|PTE_X)) == 0)
+        {
+          uint64 child = PTE2PA(pte);   //获得下一级页表的起始地址
+          vmprint_recursive((pagetable_t)child, level-1);
+        }
+    } 
+  }
+}
 // Free user memory pages,
 // then free page-table pages.
 void
@@ -389,6 +412,7 @@ copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
   }
   return 0;
 }
+
 
 // Copy a null-terminated string from user to kernel.
 // Copy bytes to dst from virtual address srcva in a given page table,
