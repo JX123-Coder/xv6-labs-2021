@@ -89,6 +89,10 @@ int             growproc(int);
 void            proc_mapstacks(pagetable_t);
 void            proc_mapstack(pagetable_t kpgtbl, struct proc *p);
 void            kv_map_pagetable(pagetable_t kpgtbl);
+
+int             kvmcopymappings(pagetable_t, pagetable_t, uint64, uint64);
+uint64          kvmdealloc(pagetable_t, uint64, uint64);
+
 pagetable_t     proc_pagetable(struct proc *);
 void            proc_freepagetable(pagetable_t, uint64);
 int             kill(int);

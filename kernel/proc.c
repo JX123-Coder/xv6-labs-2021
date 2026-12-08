@@ -250,6 +250,9 @@ userinit(void)
   uvminit(p->pagetable, initcode, sizeof(initcode));
   p->sz = PGSIZE;
 
+  if(kvmcopymappings(p->pagetable, p->kpagetable, 0, p->sz) < 0)
+  panic("userinit: kvmcopymappings");
+
   // prepare for the very first "return" from kernel to user.
   p->trapframe->epc = 0;      // user program counter
   p->trapframe->sp = PGSIZE;  // user stack pointer
@@ -264,20 +267,60 @@ userinit(void)
 
 // Grow or shrink user memory by n bytes.
 // Return 0 on success, -1 on failure.
+// int
+// growproc(int n)
+// {
+//   uint sz;
+//   struct proc *p = myproc();
+
+//   sz = p->sz;
+//   if(n > 0){
+//     if((sz = uvmalloc(p->pagetable, sz, sz + n)) == 0) {
+//       return -1;
+//     }
+//   } else if(n < 0){
+//     sz = uvmdealloc(p->pagetable, sz, sz + n);
+//   }
+//   p->sz = sz;
+//   return 0;
+// }
 int
 growproc(int n)
 {
   uint sz;
+  uint oldsz;
   struct proc *p = myproc();
 
-  sz = p->sz;
+  oldsz = p->sz;
+  sz = oldsz;
+
   if(n > 0){
-    if((sz = uvmalloc(p->pagetable, sz, sz + n)) == 0) {
+    // if(sz + n >= PLIC)
+    //   return -1;
+
+    if(n > 0){
+  if(sz + n >= PLIC)
+    return -1;
+
+  if((sz = uvmalloc(p->pagetable, sz, sz + n)) == 0)
+    return -1;
+
+  // 这里保留你之前写好的 kvmcopymappings()
+}
+
+    if((sz = uvmalloc(p->pagetable, sz, sz + n)) == 0)
+      return -1;
+
+    if(kvmcopymappings(p->pagetable, p->kpagetable,
+                       oldsz, sz - oldsz) < 0){
+      uvmdealloc(p->pagetable, sz, oldsz);
       return -1;
     }
   } else if(n < 0){
-    sz = uvmdealloc(p->pagetable, sz, sz + n);
+    sz = uvmdealloc(p->pagetable, oldsz, oldsz + n);
+    kvmdealloc(p->kpagetable, oldsz, sz);
   }
+
   p->sz = sz;
   return 0;
 }
@@ -298,9 +341,12 @@ fork(void)
 
   // Copy user memory from parent to child.
   if(uvmcopy(p->pagetable, np->pagetable, p->sz) < 0){
+    if(kvmcopymappings(np->kpagetable, np->kpagetable, 0, np->sz) < 0)
+    {
     freeproc(np);
     release(&np->lock);
     return -1;
+    }
   }
   np->sz = p->sz;
 
