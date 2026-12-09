@@ -43,14 +43,14 @@ usertrap(void)
 
   // send interrupts and exceptions to kerneltrap(),
   // since we're now in the kernel.
-  w_stvec((uint64)kernelvec);
+  w_stvec((uint64)kernelvec);   //将后续 Trap 的处理入口设置为 kernelvec
 
   struct proc *p = myproc();
   
   // save user program counter.
-  p->trapframe->epc = r_sepc();
+  p->trapframe->epc = r_sepc();  // 保存用户被打断的 PC
   
-  if(r_scause() == 8){
+  if(r_scause() == 8){   //区分系统调用和中断
     // system call
 
     if(p->killed)
@@ -58,14 +58,14 @@ usertrap(void)
 
     // sepc points to the ecall instruction,
     // but we want to return to the next instruction.
-    p->trapframe->epc += 4;
+    p->trapframe->epc += 4;  //让用户程序从下一条指令继续执行。
 
     // an interrupt will change sstatus &c registers,
     // so don't enable until done with those registers.
     intr_on();
 
     syscall();
-  } else if((which_dev = devintr()) != 0){
+  } else if((which_dev = devintr()) != 0){   //其他中断为0 设备中断为1  时钟中断为2
     // ok
   } else {
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
@@ -77,8 +77,24 @@ usertrap(void)
     exit(-1);
 
   // give up the CPU if this is a timer interrupt.
-  if(which_dev == 2)
-    yield();
+  if(which_dev == 2){
+    if(p->alarm_interval > 0 && !p->alarm_active) {
+
+        p->alarm_ticks++;
+
+        if(p->alarm_ticks >= p->alarm_interval) {
+
+            p->alarm_ticks = 0;
+
+            p->alarm_active = 1;
+
+            p->alarm_trapframe = *p->trapframe;
+
+            p->trapframe->epc = p->alarm_handler;  //修改pc 跳转
+        }
+    }
+     yield();
+}
 
   usertrapret();
 }

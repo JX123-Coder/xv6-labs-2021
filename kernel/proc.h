@@ -105,4 +105,12 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+
+  // alarm 相关字段
+int alarm_interval;                  // 每隔多少个 tick 触发
+int alarm_ticks;                     // 已经经过多少个 tick
+uint64 alarm_handler;                // 用户 handler 函数地址
+int alarm_active;                    // 当前是否正在执行 handler
+
+struct trapframe alarm_trapframe;    // 保存原用户程序现场
 };
