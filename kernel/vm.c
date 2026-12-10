@@ -172,20 +172,22 @@ mappages(pagetable_t pagetable, uint64 va, uint64 size, uint64 pa, int perm)
 // page-aligned. The mappings must exist.
 // Optionally free the physical memory.
 void
-uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
+uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)   
 {
   uint64 a;
   pte_t *pte;
 
-  if((va % PGSIZE) != 0)
+  if((va % PGSIZE) != 0)   //页表映射以 4KB 为单位，因此起始虚拟地址必须是 4KB 的整数倍。
     panic("uvmunmap: not aligned");
 
   for(a = va; a < va + npages*PGSIZE; a += PGSIZE){
-    if((pte = walk(pagetable, a, 0)) == 0)
-      panic("uvmunmap: walk");
-    if((*pte & PTE_V) == 0)
-      panic("uvmunmap: not mapped");
-    if(PTE_FLAGS(*pte) == PTE_V)
+    if((pte = walk(pagetable, a, 0)) == 0) {
+      continue; // 如果页表项不存在，跳过当前地址 （原本是直接panic）
+    }
+    if((*pte & PTE_V) == 0){
+      continue; // 如果页表项不存在，跳过当前地址 （原本是直接panic）
+    }
+    if(PTE_FLAGS(*pte) == PTE_V)    //检查是否为叶子页表项  叶子页表
       panic("uvmunmap: not a leaf");
     if(do_free){
       uint64 pa = PTE2PA(*pte);
@@ -315,15 +317,17 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
   char *mem;
 
   for(i = 0; i < sz; i += PGSIZE){
-    if((pte = walk(old, i, 0)) == 0)
-      panic("uvmcopy: pte should exist");
-    if((*pte & PTE_V) == 0)
-      panic("uvmcopy: page not present");
+    if((pte = walk(old, i, 0)) == 0)     //找不到PTE
+     // panic("uvmcopy: pte should exist");
+     continue;   //进入下一轮循环
+    if((*pte & PTE_V) == 0)             //PTE无效
+    //panic("uvmcopy: page not present");
+    continue;
     pa = PTE2PA(*pte);
     flags = PTE_FLAGS(*pte);
     if((mem = kalloc()) == 0)
       goto err;
-    memmove(mem, (char*)pa, PGSIZE);
+    memmove(mem, (char*)pa, PGSIZE);  //复制物理页面内容
     if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
       kfree(mem);
       goto err;
@@ -352,24 +356,29 @@ uvmclear(pagetable_t pagetable, uint64 va)
 // Copy from kernel to user.
 // Copy len bytes from src to virtual address dstva in a given page table.
 // Return 0 on success, -1 on error.
-int
+int   //把内核中的数据 src 复制到用户进程的虚拟地址 dstva 中
 copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
 {
   uint64 n, va0, pa0;
 
+      if(uvmshouldtouch(dstva))  //是否懒拷贝了
+    uvmlazytouch(dstva);//分配物理内存
+
   while(len > 0){
-    va0 = PGROUNDDOWN(dstva);
-    pa0 = walkaddr(pagetable, va0);
+
+
+    va0 = PGROUNDDOWN(dstva);          //目标虚拟起始地址
+    pa0 = walkaddr(pagetable, va0);    //返回的是物理页起始地址
     if(pa0 == 0)
       return -1;
-    n = PGSIZE - (dstva - va0);
+    n = PGSIZE - (dstva - va0);   //当前页面剩余空间
     if(n > len)
       n = len;
     memmove((void *)(pa0 + (dstva - va0)), src, n);
 
     len -= n;
     src += n;
-    dstva = va0 + PGSIZE;
+    dstva = va0 + PGSIZE;   //分配完这个页到下一个页
   }
   return 0;
 }
@@ -382,7 +391,12 @@ copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
 {
   uint64 n, va0, pa0;
 
+    if(uvmshouldtouch(srcva))
+    uvmlazytouch(srcva);
+
   while(len > 0){
+
+
     va0 = PGROUNDDOWN(srcva);
     pa0 = walkaddr(pagetable, va0);
     if(pa0 == 0)
@@ -447,7 +461,7 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
 // kernel/vm.c
 
 // touch a lazy-allocated page so it's mapped to an actual physical page.
-void uvmlazytouch(uint64 va) {
+void  uvmlazytouch(uint64 va) {
   struct proc *p = myproc();
   char *mem = kalloc();
   if(mem == 0) {
@@ -455,7 +469,7 @@ void uvmlazytouch(uint64 va) {
     printf("lazy alloc: out of memory\n");
     p->killed = 1;
   } else {
-    memset(mem, 0, PGSIZE);
+    memset(mem, 0, PGSIZE);   //PGROUNDDOWN(va)向下取整
     if(mappages(p->pagetable, PGROUNDDOWN(va), PGSIZE, (uint64)mem, PTE_W|PTE_X|PTE_R|PTE_U) != 0){
       printf("lazy alloc: failed to map page\n");
       kfree(mem);
@@ -470,7 +484,7 @@ int uvmshouldtouch(uint64 va) {
   pte_t *pte;
   struct proc *p = myproc();
   
-  return va < p->sz // within size of memory for the process
-    && PGROUNDDOWN(va) != r_sp() // not accessing stack guard page (it shouldn't be mapped)
+  return va < p->sz // 只有处于进程已经申请的内存范围内，才有资格进行延迟分配。
+    && PGROUNDDOWN(va) != r_sp() // 排除栈保护页
     && (((pte = walk(p->pagetable, va, 0))==0) || ((*pte & PTE_V)==0)); // page table entry does not exist
 }
